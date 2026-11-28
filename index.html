@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Saku</title>
 <meta name="description" content="Saku is a personal money tracker in rupiah. Your data stays on your phone.">
-<meta name="theme-color" content="#E9EAEE">
+<meta name="theme-color" content="#E8EDF5">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -285,6 +285,31 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .cal div.blank { border: 0; box-shadow: none; }
 .badge, .chip > span, .emo, .wcard .nm span { filter: grayscale(1) contrast(1.08); }
 #toast { background: rgba(14,15,18,.88); color: #FFFFFF; border-radius: 99px; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); box-shadow: 0 10px 30px rgba(20,22,30,.25); }
+
+/* ---- Colour theme: Ocean ---- */
+:root { --bg: #E8EDF5; --ink: #0F1729; --muted: #5E6A82; --accent: #2F6BFF; --accent-ink: #FFFFFF; --exp: #E5484D; --inc: #1E9E6A; --warn: #D98A00; --p0: #FF8A5B; --p1: #4C8DFF; --p2: #2FBF7A; --p3: #9B7BFF; --p4: #FF6FAE; --p5: #1FB5C4; --p6: #F2B632; --p7: #8E97A8; }
+body::before { background:
+  radial-gradient(70% 38% at 10% 0%, #FFFFFF 0, transparent 70%),
+  radial-gradient(55% 32% at 105% 22%, #C9D7F0 0, transparent 70%),
+  radial-gradient(60% 36% at -5% 62%, #D3E2F2 0, transparent 70%),
+  radial-gradient(60% 40% at 95% 100%, #F4F8FF 0, transparent 70%),
+  #E8EDF5; }
+.badge, .chip > span, .emo, .wcard .nm span { filter: none; }
+.badge { background: color-mix(in srgb, var(--k, var(--muted)) 16%, rgba(255,255,255,.75)); }
+.wcard .nm span { background: color-mix(in srgb, var(--k) 16%, rgba(255,255,255,.8)); }
+.neg { font-weight: 700; }
+.chip[aria-pressed="true"], .btn.primary, .tab.add span, .toggle[aria-pressed="true"] i, .meter5 i.on, .cal div.l3 { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.tab.add span { box-shadow: 0 6px 16px color-mix(in srgb, var(--accent) 40%, transparent); }
+.tab[aria-current="page"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.seg button[aria-pressed="true"] { border-bottom-color: var(--accent); }
+.link { color: var(--accent); }
+.meter5 { --k: var(--accent); }
+.pill { background: color-mix(in srgb, var(--k) 14%, transparent); color: var(--k); }
+.cal div.l1 { background: color-mix(in srgb, var(--accent) 18%, rgba(255,255,255,.6)); }
+.cal div.l2 { background: color-mix(in srgb, var(--accent) 55%, white); color: #FFFFFF; }
+.inp:focus, .amt-in.sm:focus-within, .search:focus-within { border-color: var(--accent); }
+.amt-in:focus-within { border-bottom-color: var(--accent); }
+.emo[aria-pressed="true"], .sw[aria-pressed="true"] { border-color: var(--accent); outline-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -1008,7 +1033,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
     for (d = 1; d <= n; d++) {
       if (!per[d]) continue;
       var hgt = Math.max(2, B - y(per[d]));
-      m += '<rect x="' + (L + (d - 1) * step + 1.25).toFixed(1) + '" y="' + (B - hgt).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hgt.toFixed(1) + '" fill="' + (isNow && d === td ? 'var(--ink)' : 'var(--p4)') + '"/>';
+      m += '<rect x="' + (L + (d - 1) * step + 1.25).toFixed(1) + '" y="' + (B - hgt).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hgt.toFixed(1) + '" fill="' + (isNow && d === td ? 'var(--accent)' : 'color-mix(in srgb, var(--accent) 45%, white)') + '"/>';
     }
     if (prevAvg > 0) m += '<line x1="' + L + '" x2="' + R + '" y1="' + y(prevAvg).toFixed(1) + '" y2="' + y(prevAvg).toFixed(1) + '" stroke="var(--exp)" stroke-width="1.5" stroke-dasharray="5 4" fill="none"/><text x="' + R + '" y="' + (y(prevAvg) - 4).toFixed(1) + '" text-anchor="end" style="fill: var(--exp)">' + prevName + ' daily average</text>';
     [1, 10, 20, n].forEach(function (dd) { m += '<text x="' + (L + (dd - 0.5) * step).toFixed(1) + '" y="126" text-anchor="middle">' + dd + '</text>'; });
