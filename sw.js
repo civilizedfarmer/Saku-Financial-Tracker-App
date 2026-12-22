@@ -1,6 +1,6 @@
 // Saku service worker: makes the app open without internet.
 // Bump VERSION whenever the app files change, so phones pick up the update.
-const VERSION = 'saku-v6';
+const VERSION = 'saku-v7';
 const CORE = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 
 self.addEventListener('install', (event) => {

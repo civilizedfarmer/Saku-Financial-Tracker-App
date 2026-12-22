@@ -399,7 +399,7 @@ body::before { background:
   // ---------- state ----------
   var COLLS = ['wallets', 'categories', 'txns', 'goals'];
   var D = { wallets: new Map(), categories: new Map(), txns: new Map(), goals: new Map() };
-  var CYCLE_DEFAULT = { mode: 'month', day: 25, weekend: true, cat: 'salary' };
+  var CYCLE_DEFAULT = { mode: 'month', day: 25, weekend: true, cat: 'salary', dates: [] };
   var S = { tab: 'home', month: today().slice(0, 7), jump: null, cycle: Object.assign({}, CYCLE_DEFAULT), hide: false, catKind: 'expense', filter: 'all', q: '', mode: 'loading', status: '' };
   var db = null, LS = 'saku-v1';
   var EMOJIS = ['🍜', '☕️', '🛒', '🚗', '🛵', '⛽️', '🏠', '💡', '📱', '🛍️', '💊', '🎬', '🎮', '✈️', '🎁', '📚', '🐾', '👶', '💼', '💰', '📈', '🏦', '💵', '💳', '🎯', '✨'];
@@ -447,7 +447,11 @@ body::before { background:
   }
   function setHide(v) { S.hide = v; refresh(); saveSettings(); }
   function setCycle(c) { S.cycle = c; S.month = keyFor(today()); refresh(); saveSettings(); }
-  function readCycle(c) { return Object.assign({}, CYCLE_DEFAULT, c && typeof c === 'object' ? c : {}); }
+  function readCycle(c) {
+    var o = Object.assign({}, CYCLE_DEFAULT, c && typeof c === 'object' ? c : {});
+    o.dates = Array.isArray(o.dates) ? o.dates.filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d); }) : [];
+    return o;
+  }
 
   async function init() {
     var d = null;
@@ -537,6 +541,12 @@ body::before { background:
     Array.from(dates).sort().forEach(function (d) { if (!out.length || dayDiff(out[out.length - 1], d) > 10) out.push(d); });
     return out;
   }
+  // Cycles that come from a list of paydays: salary entries, or dates typed in by hand.
+  function listMode() { return S.cycle.mode === 'salary' || S.cycle.mode === 'custom'; }
+  function starts() {
+    if (S.cycle.mode !== 'custom') return salaryStarts();
+    return Array.from(new Set(S.cycle.dates || [])).sort();
+  }
   function hasBefore(st) { var yes = false; D.txns.forEach(function (t) { if (t.date && t.date < st[0]) yes = true; }); return yes; }
   function keyFor(date) {
     if (S.cycle.mode === 'month') return date.slice(0, 7);
@@ -545,22 +555,22 @@ body::before { background:
       for (var by = 1; by >= -1; by--) { var k = ymShift(ym, by); if (payday(k) <= date) return k; }
       return ymShift(ym, -2);
     }
-    var st = salaryStarts(); if (!st.length) return date.slice(0, 7);
+    var st = starts(); if (!st.length) return date.slice(0, 7);
     var found = 'before'; st.forEach(function (d) { if (d <= date) found = d; });
     return found;
   }
   function normKey(key) {
-    if (S.cycle.mode !== 'salary') return isYm(key) ? key : keyFor(today());
-    var st = salaryStarts();
+    if (!listMode()) return isYm(key) ? key : keyFor(today());
+    var st = starts();
     if (!st.length) return isYm(key) ? key : today().slice(0, 7);
     if (key === 'before') return hasBefore(st) ? key : st[0];
     if (st.indexOf(key) >= 0) return key;
     return keyFor(isYm(key) ? today() : key);
   }
   function period(key) {
-    if (S.cycle.mode === 'month' || isYm(key) && S.cycle.mode === 'salary') return { key: key, kind: 'month', start: key + '-01', end: key + '-' + pad(lastDay(key)) };
+    if (S.cycle.mode === 'month' || isYm(key) && listMode()) return { key: key, kind: 'month', start: key + '-01', end: key + '-' + pad(lastDay(key)) };
     if (S.cycle.mode === 'fixed') return { key: key, kind: 'cycle', start: payday(key), end: addDays(payday(ymShift(key, 1)), -1) };
-    var st = salaryStarts();
+    var st = starts();
     if (key === 'before') {
       var first = st[0]; D.txns.forEach(function (t) { if (t.date && t.date < first) first = t.date; });
       return { key: key, kind: 'cycle', before: true, start: first, end: addDays(st[0], -1) };
@@ -572,8 +582,8 @@ body::before { background:
     return { key: key, kind: 'cycle', open: true, start: key, end: est };
   }
   function shiftMonth(key, by) {
-    if (S.cycle.mode !== 'salary' || isYm(key)) return ymShift(key, by);
-    var st = salaryStarts(), j = (key === 'before' ? -1 : st.indexOf(key)) + by;
+    if (!listMode() || isYm(key)) return ymShift(key, by);
+    var st = starts(), j = (key === 'before' ? -1 : st.indexOf(key)) + by;
     if (j >= st.length) return null;
     if (j < 0) return (j === -1 && hasBefore(st)) ? 'before' : null;
     return st[j];
@@ -586,6 +596,7 @@ body::before { background:
     var p = period(key);
     if (p.kind === 'month') { var q = key.split('-'); return new Date(Number(q[0]), Number(q[1]) - 1, 1).toLocaleDateString('en-GB', long ? { month: 'long', year: 'numeric' } : { month: 'short', year: 'numeric' }); }
     if (p.before) return 'Before ' + shortDate(addDays(p.end, 1));
+    if (p.open && p.start > today()) return 'From ' + shortDate(p.start);
     return shortDate(p.start) + ' – ' + (p.open ? 'now' : shortDate(p.end));
   }
   function unit() { return period(S.month).kind === 'cycle' ? 'cycle' : 'month'; }
@@ -683,9 +694,11 @@ body::before { background:
     if (P.kind === 'cycle') out = [h('header', { class: 'top' }, h('div', { style: 'min-width:0' }, h('div', { class: 'kicker', text: isNow ? 'Current pay cycle' : 'Pay cycle' }), h('h1', { class: 'cyc', text: monthName(S.month) })), monthSwitch(true))];
     else { var parts = monthName(S.month, true).split(' '); out = [pageTop(parts[0], parts[1], monthSwitch(true))]; }
     if (S.status) out.push(h('p', { class: 'note', text: S.status }));
-    if (S.cycle.mode === 'salary' && !salaryStarts().length) {
+    if (listMode() && !starts().length) {
       var sc = D.categories.get(S.cycle.cat);
-      out.push(h('p', { class: 'note', text: 'Pay cycle is on. Record your next ' + (sc ? sc.name : 'salary') + ' as income and your first cycle starts that day. Until then Saku shows calendar months.' }));
+      out.push(h('p', { class: 'note', text: S.cycle.mode === 'custom'
+        ? 'Pay cycle is on, but no paydays are set yet. Add them in More > Pay cycle. Until then Saku shows calendar months.'
+        : 'Pay cycle is on. Record your next ' + (sc ? sc.name : 'salary') + ' as income and your first cycle starts that day. Until then Saku shows calendar months.' }));
     }
     var rows = [lead('Income', money(inc), 'pos'), lead('Spent', money(exp)), lead(isNow ? 'Spent per day so far' : 'Spent per day', money(Math.round(exp / elapsed)))];
     if (isNow) {
@@ -1213,10 +1226,11 @@ body::before { background:
     var c = S.cycle;
     if (c.mode === 'month') return 'Off · tracking by calendar month';
     if (c.mode === 'fixed') return 'Payday on the ' + ordinal(c.day) + (c.weekend ? ', Friday if it is a weekend' : '');
+    if (c.mode === 'custom') { var n = (c.dates || []).length; return 'Your own paydays · ' + (n ? plural(n, 'date') + ' set' : 'none set yet'); }
     var cat = D.categories.get(c.cat); return 'Starts each time you record ' + (cat ? cat.name : 'your salary');
   }
   function sheetCycle(p, st) {
-    if (!st.init) Object.assign(st, { init: true, last: S.cycle.mode === 'salary' ? 'salary' : 'fixed' }, S.cycle);
+    if (!st.init) { Object.assign(st, { init: true, last: S.cycle.mode === 'month' ? 'fixed' : S.cycle.mode, draft: '' }, S.cycle); st.dates = (S.cycle.dates || []).slice().sort(); }
     var incomeCats = cats('income');
     if (!D.categories.has(st.cat) && incomeCats.length) st.cat = incomeCats[0].id;
     var on = st.mode !== 'month';
@@ -1225,13 +1239,15 @@ body::before { background:
       seg([['month', 'Calendar month'], ['cycle', 'Pay cycle']], on ? 'cycle' : 'month', function (v) { st.mode = v === 'month' ? 'month' : st.last; drawSheet(); })];
     if (on) {
       out.push(h('div', { class: 'f' }, h('div', { class: 'cap', text: 'A new cycle starts' }),
-        seg([['fixed', 'On a set date'], ['salary', 'When salary arrives']], st.mode, function (v) { st.mode = v; st.last = v; drawSheet(); })));
+        seg([['fixed', 'Monthly date'], ['salary', 'Salary entry'], ['custom', 'Custom dates']], st.mode, function (v) { st.mode = v; st.last = v; drawSheet(); })));
       if (st.mode === 'fixed') {
         var opts = [];
         for (var d = 1; d <= 31; d++) { var o = h('option', { value: String(d), text: 'The ' + ordinal(d) + (d >= 29 ? ' (or the last day)' : '') }); if (d === st.day) o.selected = true; opts.push(o); }
         out.push(field('Payday each month', h('select', { id: 'cyDay', class: 'inp', onchange: function (e) { st.day = Number(e.target.value); drawSheet(); } }, opts)));
         out.push(h('button', { class: 'toggle', type: 'button', style: 'padding: 4px 0', 'aria-pressed': String(st.weekend), onclick: function () { buzz(); st.weekend = !st.weekend; drawSheet(); } },
           h('span', {}, h('b', { text: 'Paid early on weekends', style: 'font-weight:600; display:block' }), h('span', { class: 'sub', text: 'If payday is a Saturday or Sunday, the cycle starts on the Friday before.' })), h('i', {})));
+      } else if (st.mode === 'custom') {
+        out.push.apply(out, customPart(st));
       } else {
         out.push(h('div', { class: 'f' }, h('div', { class: 'cap', text: 'Income that marks payday' }),
           incomeCats.length ? h('div', { class: 'chips' }, incomeCats.map(function (c) { return chip(c.emoji, c.name, c.color, st.cat === c.id, function () { st.cat = c.id; drawSheet(); }); }))
@@ -1240,17 +1256,50 @@ body::before { background:
       }
     }
     var keep = S.cycle, preview;
-    S.cycle = { mode: st.mode, day: st.day, weekend: st.weekend, cat: st.cat };
+    S.cycle = { mode: st.mode, day: st.day, weekend: st.weekend, cat: st.cat, dates: st.dates };
     var pv = period(normKey(keyFor(today())));
     if (st.mode === 'month') preview = 'This month: ' + monthName(pv.key, true);
-    else if (pv.kind === 'month') preview = 'No salary recorded yet. Your first cycle starts on the day you add one.';
-    else preview = 'Current cycle: ' + monthName(pv.key) + (pv.open ? ', until your next salary arrives' : ' (' + plural(dayDiff(pv.start, pv.end) + 1, 'day') + ')');
+    else if (pv.kind === 'month') preview = st.mode === 'custom' ? 'No paydays set yet. Add your first one above.' : 'No salary recorded yet. Your first cycle starts on the day you add one.';
+    else if (pv.before) preview = 'Your first payday is ' + shortDate(addDays(pv.end, 1)) + '. Cycles start from then.';
+    else preview = 'Current cycle: ' + monthName(pv.key) + (pv.open ? (st.mode === 'custom' ? ', until the next payday you add' : ', until your next salary arrives') : ' (' + plural(dayDiff(pv.start, pv.end) + 1, 'day') + ')');
     S.cycle = keep;
     out.push(h('div', { class: 'slip' }, h('div', { class: 'kicker', text: 'Preview' }), h('p', { style: 'margin: 4px 0 0; font-weight: 600', text: preview })));
     out.push(h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: function () {
-      setCycle({ mode: st.mode, day: st.day, weekend: st.weekend, cat: st.cat }); closeSheet();
+      setCycle({ mode: st.mode, day: st.day, weekend: st.weekend, cat: st.cat, dates: st.dates.slice().sort() }); closeSheet();
       toast(st.mode === 'month' ? 'Tracking by calendar month' : 'Pay cycle saved');
     } }));
+    return out;
+  }
+
+  // Paydays typed in by hand: each cycle runs from one date to the day before the next.
+  function customPart(st) {
+    var input = h('input', { id: 'cyNew', class: 'inp', type: 'date', value: st.draft || today(), oninput: function (e) { st.draft = e.target.value; } });
+    var add = h('button', { class: 'btn primary', type: 'button', style: 'width: auto; flex: none; min-height: 50px', text: 'Add', onclick: function () {
+      var v = input.value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+      if (st.dates.indexOf(v) >= 0) { toast(shortDate(v) + ' is already in your list'); return; }
+      st.dates.push(v); st.dates.sort(); st.draft = ''; buzz(); drawSheet();
+    } });
+    var asc = st.dates.slice().sort(), t = today(), rows;
+    if (!asc.length) rows = h('div', { class: 'empty', style: 'padding: 18px 16px' }, h('b', { text: 'No paydays yet' }), 'Add the date of your last payday, and upcoming ones if you know them.');
+    else rows = asc.slice().reverse().map(function (d) {
+      var i = asc.indexOf(d), next = asc[i + 1], sub;
+      if (next) sub = 'Cycle runs ' + plural(dayDiff(d, next), 'day') + ', until ' + shortDate(addDays(next, -1));
+      else sub = d > t ? 'Upcoming payday' : 'Latest payday · runs until the next one you add';
+      if (d > t && next) sub = 'Upcoming · ' + sub.charAt(0).toLowerCase() + sub.slice(1);
+      var label = parseDay(d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+      return h('div', { class: 'listrow' }, badge(d > t ? '🗓️' : '💼', d > t ? 1 : 2),
+        h('div', { style: 'min-width:0' }, h('b', { text: label, style: 'font-weight:600' }), h('div', { class: 'sub', text: sub })),
+        iconBtn('x', 'Remove ' + label, function () { st.dates = st.dates.filter(function (x) { return x !== d; }); drawSheet(); }));
+    });
+    var out = [h('div', { class: 'f' }, h('label', { for: 'cyNew', text: 'Add a payday' }), h('div', { style: 'display: flex; gap: 8px' }, input, add)),
+      card('Your paydays', h('span', { class: 'sub', text: asc.length ? String(asc.length) : '' }), rows, true)];
+    // offer the dates of salary already recorded
+    var keep = S.cycle; S.cycle = { mode: 'salary', cat: st.cat || 'salary' }; var found = salaryStarts(); S.cycle = keep;
+    var missing = found.filter(function (d) { return st.dates.indexOf(d) < 0; }), sc = D.categories.get(st.cat);
+    if (missing.length) out.push(h('button', { class: 'btn soft', type: 'button', text: 'Add ' + plural(missing.length, 'date') + ' from your ' + (sc ? sc.name : 'salary') + ' entries', onclick: function () {
+      st.dates = st.dates.concat(missing).sort(); buzz(); drawSheet();
+    } }));
+    out.push(h('p', { class: 'tip', text: 'Each cycle runs from one payday to the day before the next. Add upcoming paydays too and Saku counts down to them.' }));
     return out;
   }
 
