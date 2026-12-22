@@ -4,7 +4,8 @@ A personal money tracker in rupiah that installs on your iPhone from Safari. No 
 
 - Wallets, income, expenses and transfers
 - Quick text entry: `kopi 20k dan parkir 5k`
-- Categories with monthly budgets, savings goals
+- Pay cycle tracking: follow your money from payday to payday, on a set date or whenever your salary is recorded
+- Categories with budgets per month or per pay cycle, savings goals
 - Insights: health score, month comparison, recording streak
 - CSV import, backup and restore
 - Works offline. Your data stays on your phone; nothing is sent anywhere.

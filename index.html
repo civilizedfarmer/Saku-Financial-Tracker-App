@@ -39,6 +39,9 @@ svg.ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-wid
 .sheet { max-height: calc(100% - env(safe-area-inset-top, 0px) - 12px) !important; }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 4px; }
 .top h1 { margin: 0; font-size: 1.9rem; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+.top h1.cyc { font-size: 1.55rem; white-space: nowrap; }
+.top .kicker { margin-bottom: 2px; }
+.iconbtn[disabled] { opacity: .35; cursor: default; }
 .top h1 span { font-weight: 600; color: var(--muted); font-size: 1.05rem; letter-spacing: 0; }
 .note { margin: 0; padding: 12px 14px; border-radius: 14px; background: var(--paper); color: var(--muted); font-size: .86rem; }
 
@@ -361,6 +364,7 @@ body::before { background:
     flame: '<path d="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 1-9z"/>',
     trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8"/>',
     list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+    cycle: '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/>',
     grid: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>'
   };
   function ic(name) { var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = ICONS[name] || ''; return s; }
@@ -395,7 +399,8 @@ body::before { background:
   // ---------- state ----------
   var COLLS = ['wallets', 'categories', 'txns', 'goals'];
   var D = { wallets: new Map(), categories: new Map(), txns: new Map(), goals: new Map() };
-  var S = { tab: 'home', month: today().slice(0, 7), hide: false, catKind: 'expense', filter: 'all', q: '', mode: 'loading', status: '' };
+  var CYCLE_DEFAULT = { mode: 'month', day: 25, weekend: true, cat: 'salary' };
+  var S = { tab: 'home', month: today().slice(0, 7), jump: null, cycle: Object.assign({}, CYCLE_DEFAULT), hide: false, catKind: 'expense', filter: 'all', q: '', mode: 'loading', status: '' };
   var db = null, LS = 'saku-v1';
   var EMOJIS = ['🍜', '☕️', '🛒', '🚗', '🛵', '⛽️', '🏠', '💡', '📱', '🛍️', '💊', '🎬', '🎮', '✈️', '🎁', '📚', '🐾', '👶', '💼', '💰', '📈', '🏦', '💵', '💳', '🎯', '✨'];
   var WTYPES = { cash: 'Cash', bank: 'Bank account', ewallet: 'E-wallet', savings: 'Savings' };
@@ -422,7 +427,7 @@ body::before { background:
 
   function lsSave() {
     try {
-      var o = { hide: S.hide };
+      var o = { hide: S.hide, cycle: S.cycle };
       COLLS.forEach(function (c) { o[c] = Array.from(D[c].values()); });
       localStorage.setItem(LS, JSON.stringify(o));
     } catch (e) {}
@@ -437,10 +442,12 @@ body::before { background:
     if (db) return db.doc(coll + '/' + id).delete();
     D[coll].delete(id); lsSave(); refresh(); return Promise.resolve();
   }
-  function setHide(v) {
-    S.hide = v; refresh();
-    if (db) db.doc('settings/main').set({ hide: v }).catch(function () {}); else lsSave();
+  function saveSettings() {
+    if (db) db.doc('settings/main').set({ hide: S.hide, cycle: S.cycle }).catch(fail); else lsSave();
   }
+  function setHide(v) { S.hide = v; refresh(); saveSettings(); }
+  function setCycle(c) { S.cycle = c; S.month = keyFor(today()); refresh(); saveSettings(); }
+  function readCycle(c) { return Object.assign({}, CYCLE_DEFAULT, c && typeof c === 'object' ? c : {}); }
 
   async function init() {
     var d = null;
@@ -450,7 +457,7 @@ body::before { background:
       try { saved = JSON.parse(localStorage.getItem(LS)); } catch (e) {}
       if (saved) {
         COLLS.forEach(function (c) { (saved[c] || []).forEach(function (o) { D[c].set(o.id, o); }); });
-        S.hide = !!saved.hide;
+        S.hide = !!saved.hide; S.cycle = readCycle(saved.cycle);
       } else {
         DEFAULTS.wallets.forEach(function (o) { D.wallets.set(o.id, o); });
         DEFAULTS.categories.forEach(function (o) { D.categories.set(o.id, o); });
@@ -477,16 +484,16 @@ body::before { background:
         S.status = "Your saved data can't be loaded right now, and new entries may not be kept."; refresh();
       });
     });
-    db.doc('settings/main').onSnapshot(function (s) { S.hide = s.exists ? !!(s.data() || {}).hide : false; refresh(); }, function () {});
+    db.doc('settings/main').onSnapshot(function (s) { var d = s.exists ? (s.data() || {}) : {}; S.hide = !!d.hide; S.cycle = readCycle(d.cycle); refresh(); }, function () {});
   }
 
   // ---------- derived data ----------
   function sorted(coll, key) { return Array.from(D[coll].values()).sort(function (a, b) { return (a[key] || 0) - (b[key] || 0); }); }
   function wallets() { return sorted('wallets', 'createdAt'); }
   function cats(kind) { return sorted('categories', 'order').filter(function (c) { return c.kind === kind; }); }
-  function monthTxns(ym) {
-    var out = [];
-    D.txns.forEach(function (t) { if (t.date && t.date.slice(0, 7) === ym) out.push(t); });
+  function monthTxns(key) {
+    var p = period(key), out = [];
+    D.txns.forEach(function (t) { if (t.date && t.date >= p.start && (p.open || t.date <= p.end)) out.push(t); });
     return out.sort(function (a, b) { return a.date === b.date ? (b.createdAt || 0) - (a.createdAt || 0) : (a.date < b.date ? 1 : -1); });
   }
   function sum(list, kind) { return list.reduce(function (s, t) { return s + (t.kind === kind ? (Number(t.amount) || 0) : 0); }, 0); }
@@ -508,9 +515,83 @@ body::before { background:
       return { id: k, name: c.name, emoji: c.emoji, color: c.color, budget: c.budget || 0, amount: sums[k] };
     }).sort(function (a, b) { return b.amount - a.amount; });
   }
-  function shiftMonth(ym, by) { var p = ym.split('-'); var d = new Date(Number(p[0]), Number(p[1]) - 1 + by, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); }
-  function daysIn(ym) { var p = ym.split('-'); return new Date(Number(p[0]), Number(p[1]), 0).getDate(); }
-  function monthName(ym, long) { var p = ym.split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, 1).toLocaleDateString('en-GB', long ? { month: 'long', year: 'numeric' } : { month: 'short', year: 'numeric' }); }
+  // ---------- periods: calendar month or pay cycle ----------
+  // S.month is the key of the period on screen. Calendar months and fixed paydays use 'YYYY-MM'
+  // (for a fixed payday, the month that payday belongs to). Salary-based cycles use the cycle's start date, or 'before'.
+  function cycleOn() { return S.cycle.mode !== 'month'; }
+  function addDays(s, n) { var d = parseDay(s); d.setDate(d.getDate() + n); return ymd(d); }
+  function dayDiff(a, b) { return Math.round((parseDay(b) - parseDay(a)) / 864e5); }
+  function ymShift(ym, by) { var p = ym.split('-'); var d = new Date(Number(p[0]), Number(p[1]) - 1 + by, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); }
+  function lastDay(ym) { var p = ym.split('-'); return new Date(Number(p[0]), Number(p[1]), 0).getDate(); }
+  function isYm(k) { return /^\d{4}-\d{2}$/.test(k); }
+  function payday(ym) {
+    var p = ym.split('-'), d = new Date(Number(p[0]), Number(p[1]) - 1, Math.min(S.cycle.day, lastDay(ym)));
+    if (S.cycle.weekend) { var w = d.getDay(); if (w === 6) d.setDate(d.getDate() - 1); else if (w === 0) d.setDate(d.getDate() - 2); }
+    return ymd(d);
+  }
+  // Each day salary was recorded starts a cycle; payments within 10 days of each other count as one payday.
+  function salaryStarts() {
+    var dates = new Set();
+    D.txns.forEach(function (t) { if (t.kind === 'income' && t.cat === S.cycle.cat && t.date) dates.add(t.date); });
+    var out = [];
+    Array.from(dates).sort().forEach(function (d) { if (!out.length || dayDiff(out[out.length - 1], d) > 10) out.push(d); });
+    return out;
+  }
+  function hasBefore(st) { var yes = false; D.txns.forEach(function (t) { if (t.date && t.date < st[0]) yes = true; }); return yes; }
+  function keyFor(date) {
+    if (S.cycle.mode === 'month') return date.slice(0, 7);
+    if (S.cycle.mode === 'fixed') {
+      var ym = date.slice(0, 7);
+      for (var by = 1; by >= -1; by--) { var k = ymShift(ym, by); if (payday(k) <= date) return k; }
+      return ymShift(ym, -2);
+    }
+    var st = salaryStarts(); if (!st.length) return date.slice(0, 7);
+    var found = 'before'; st.forEach(function (d) { if (d <= date) found = d; });
+    return found;
+  }
+  function normKey(key) {
+    if (S.cycle.mode !== 'salary') return isYm(key) ? key : keyFor(today());
+    var st = salaryStarts();
+    if (!st.length) return isYm(key) ? key : today().slice(0, 7);
+    if (key === 'before') return hasBefore(st) ? key : st[0];
+    if (st.indexOf(key) >= 0) return key;
+    return keyFor(isYm(key) ? today() : key);
+  }
+  function period(key) {
+    if (S.cycle.mode === 'month' || isYm(key) && S.cycle.mode === 'salary') return { key: key, kind: 'month', start: key + '-01', end: key + '-' + pad(lastDay(key)) };
+    if (S.cycle.mode === 'fixed') return { key: key, kind: 'cycle', start: payday(key), end: addDays(payday(ymShift(key, 1)), -1) };
+    var st = salaryStarts();
+    if (key === 'before') {
+      var first = st[0]; D.txns.forEach(function (t) { if (t.date && t.date < first) first = t.date; });
+      return { key: key, kind: 'cycle', before: true, start: first, end: addDays(st[0], -1) };
+    }
+    var i = st.indexOf(key);
+    if (i >= 0 && i < st.length - 1) return { key: key, kind: 'cycle', start: key, end: addDays(st[i + 1], -1) };
+    var ym = ymShift(key.slice(0, 7), 1), est = addDays(ym + '-' + pad(Math.min(Number(key.slice(8, 10)), lastDay(ym))), -1);
+    if (est < today()) est = today();
+    return { key: key, kind: 'cycle', open: true, start: key, end: est };
+  }
+  function shiftMonth(key, by) {
+    if (S.cycle.mode !== 'salary' || isYm(key)) return ymShift(key, by);
+    var st = salaryStarts(), j = (key === 'before' ? -1 : st.indexOf(key)) + by;
+    if (j >= st.length) return null;
+    if (j < 0) return (j === -1 && hasBefore(st)) ? 'before' : null;
+    return st[j];
+  }
+  function daysIn(key) { var p = period(key); return dayDiff(p.start, p.end) + 1; }
+  function isNowP(key) { var p = period(key), t = today(); return t >= p.start && t <= p.end; }
+  function elapsedP(key) { return isNowP(key) ? dayDiff(period(key).start, today()) + 1 : daysIn(key); }
+  function shortDate(s) { return parseDay(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); }
+  function monthName(key, long) {
+    var p = period(key);
+    if (p.kind === 'month') { var q = key.split('-'); return new Date(Number(q[0]), Number(q[1]) - 1, 1).toLocaleDateString('en-GB', long ? { month: 'long', year: 'numeric' } : { month: 'short', year: 'numeric' }); }
+    if (p.before) return 'Before ' + shortDate(addDays(p.end, 1));
+    return shortDate(p.start) + ' – ' + (p.open ? 'now' : shortDate(p.end));
+  }
+  function unit() { return period(S.month).kind === 'cycle' ? 'cycle' : 'month'; }
+  function inP(key) { var p = period(key); return p.kind === 'cycle' ? (isNowP(key) ? 'this cycle' : 'that cycle') : 'in ' + monthName(key).split(' ')[0]; }
+  function ordinal(n) { var v = n % 100; return n + (v > 10 && v < 14 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] || 'th')); }
+  function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
   function txTitle(t) {
     if (t.note) return t.note;
     if (t.kind === 'transfer') return 'Transfer';
@@ -537,7 +618,7 @@ body::before { background:
   }
   function health(ym) {
     var list = monthTxns(ym), inc = sum(list, 'income'), exp = sum(list, 'expense');
-    var isNow = ym === today().slice(0, 7), elapsed = isNow ? new Date().getDate() : daysIn(ym);
+    var elapsed = elapsedP(ym);
     var active = new Set(list.map(function (t) { return t.date; })).size;
     var withBudget = cats('expense').filter(function (c) { return c.budget > 0; }), ok = 0;
     var spent = {}; list.forEach(function (t) { if (t.kind === 'expense') spent[t.cat] = (spent[t.cat] || 0) + t.amount; });
@@ -559,9 +640,11 @@ body::before { background:
   function iconBtn(name, label, fn, cls) { return h('button', { class: 'iconbtn ' + (cls || ''), type: 'button', 'aria-label': label, onclick: function () { buzz(); fn(); } }, ic(name)); }
   function monthSwitch(arrowsOnly) {
     return h('div', { class: 'month' },
-      iconBtn('left', 'Previous month', function () { S.month = shiftMonth(S.month, -1); refresh(); }),
-      arrowsOnly ? null : h('b', { text: monthName(S.month) }),
-      iconBtn('right', 'Next month', function () { S.month = shiftMonth(S.month, 1); refresh(); }));
+      arrow('left', -1), arrowsOnly ? null : h('b', { text: monthName(S.month) }), arrow('right', 1));
+    function arrow(icon, by) {
+      var to = shiftMonth(S.month, by), b = iconBtn(icon, (by < 0 ? 'Previous ' : 'Next ') + unit(), function () { if (to) { S.month = to; refresh(); } });
+      if (!to) b.disabled = true; return b;
+    }
   }
   function seg(items, value, fn) {
     return h('div', { class: 'seg', role: 'group' }, items.map(function (it) {
@@ -596,17 +679,28 @@ body::before { background:
   // ---------- screens ----------
   function renderHome() {
     var list = monthTxns(S.month), exp = sum(list, 'expense'), inc = sum(list, 'income'), net = inc - exp;
-    var isNow = S.month === today().slice(0, 7), elapsed = isNow ? new Date().getDate() : daysIn(S.month);
-    var parts = monthName(S.month, true).split(' ');
-    var out = [pageTop(parts[0], parts[1], monthSwitch(true))];
+    var P = period(S.month), isNow = isNowP(S.month), elapsed = elapsedP(S.month), out;
+    if (P.kind === 'cycle') out = [h('header', { class: 'top' }, h('div', { style: 'min-width:0' }, h('div', { class: 'kicker', text: isNow ? 'Current pay cycle' : 'Pay cycle' }), h('h1', { class: 'cyc', text: monthName(S.month) })), monthSwitch(true))];
+    else { var parts = monthName(S.month, true).split(' '); out = [pageTop(parts[0], parts[1], monthSwitch(true))]; }
     if (S.status) out.push(h('p', { class: 'note', text: S.status }));
+    if (S.cycle.mode === 'salary' && !salaryStarts().length) {
+      var sc = D.categories.get(S.cycle.cat);
+      out.push(h('p', { class: 'note', text: 'Pay cycle is on. Record your next ' + (sc ? sc.name : 'salary') + ' as income and your first cycle starts that day. Until then Saku shows calendar months.' }));
+    }
+    var rows = [lead('Income', money(inc), 'pos'), lead('Spent', money(exp)), lead(isNow ? 'Spent per day so far' : 'Spent per day', money(Math.round(exp / elapsed)))];
+    if (isNow) {
+      var left = dayDiff(today(), P.end) + 1;
+      if (P.kind === 'cycle') {
+        var next = addDays(P.end, 1), dd = dayDiff(today(), next);
+        rows.push(lead('Next payday', (P.open ? 'about ' : '') + shortDate(next) + ' · ' + (dd === 1 ? 'tomorrow' : 'in ' + dd + ' days')));
+      } else rows.push(lead('Days left in ' + monthName(S.month, true).split(' ')[0], String(left)));
+      if (net > 0) rows.push(lead('Safe to spend per day', money(Math.floor(net / left)), 'pos'));
+    }
 
-    out.push(h('section', { class: 'slip hero', 'aria-label': 'This month' },
-      h('div', { class: 'kicker', text: net >= 0 ? 'Left over this month' : 'Overspent this month' }),
+    out.push(h('section', { class: 'slip hero', 'aria-label': 'This ' + unit() },
+      h('div', { class: 'kicker', text: (net >= 0 ? 'Left over this ' : 'Overspent this ') + unit() }),
       h('div', { class: 'huge num' + (net < 0 ? ' neg' : ''), text: money(Math.abs(net)) }),
-      h('div', { class: 'dash' }),
-      lead('Income', money(inc), 'pos'), lead('Spent', money(exp)),
-      lead(isNow ? 'Spent per day so far' : 'Spent per day', money(Math.round(exp / elapsed)))));
+      h('div', { class: 'dash' }), rows));
 
     var sl = slices(list, S.catKind), total = sl.reduce(function (s, x) { return s + x.amount; }, 0);
     var count = list.filter(function (t) { return t.kind === S.catKind; }).length;
@@ -644,7 +738,7 @@ body::before { background:
     box.replaceChildren();
     if (S.mode === 'loading') { box.append(h('div', { class: 'empty', text: 'Loading…' })); return; }
     if (!list.length) {
-      box.append(h('div', { class: 'empty', style: 'padding-bottom: 20px' }, h('b', { text: all.length ? 'Nothing matches' : 'No entries this month' }),
+      box.append(h('div', { class: 'empty', style: 'padding-bottom: 20px' }, h('b', { text: all.length ? 'Nothing matches' : 'No entries this ' + unit() }),
         all.length ? 'Try a different search or tab.' : 'Add your first one by typing it in, or with quick text.',
         all.length ? null : h('button', { class: 'btn primary', type: 'button', onclick: function () { openSheet(sheetTxn, {}); } }, ic('plus'), 'Add an entry')));
       return;
@@ -658,7 +752,7 @@ body::before { background:
   }
 
   function renderWallets() {
-    var ws = wallets(), total = ws.reduce(function (s, w) { return s + balance(w); }, 0), list = monthTxns(S.month), mon = monthName(S.month).split(' ')[0];
+    var ws = wallets(), total = ws.reduce(function (s, w) { return s + balance(w); }, 0), list = monthTxns(S.month);
     var rows = ws.length ? ws.map(function (w) {
       return h('button', { class: 'row m', type: 'button', 'aria-label': 'Edit wallet ' + w.name, onclick: function () { openSheet(sheetWallet, { wallet: w }); } },
         badge(w.emoji || '💵', w.color), h('span', { class: 't' }, h('b', { text: w.name }), h('span', { class: 'sub', text: WTYPES[w.type] || 'Wallet' })),
@@ -669,7 +763,7 @@ body::before { background:
     return [pageTop('Wallets'),
       h('section', { class: 'slip hero', 'aria-label': 'Total' },
         h('div', { class: 'kicker', text: 'In all wallets' }), h('div', { class: 'huge num', text: money(total) }), h('div', { class: 'dash' }),
-        lead('Earned in ' + mon, money(sum(list, 'income')), 'pos'), lead('Spent in ' + mon, money(sum(list, 'expense')))),
+        lead('Earned ' + inP(S.month), money(sum(list, 'income')), 'pos'), lead('Spent ' + inP(S.month), money(sum(list, 'expense')))),
       card('Your wallets', h('span', { class: 'sub', text: ws.length ? String(ws.length) : '' }), rows, true),
       h('div', { class: 'two' }, h('button', { class: 'btn soft', type: 'button', onclick: function () { openSheet(sheetWallet, {}); } }, ic('plus'), 'Add wallet'), move)];
   }
@@ -684,7 +778,8 @@ body::before { background:
       h('span', {}, h('b', { text: 'Hide amounts', style: 'font-weight:600; display:block' }), h('span', { class: 'sub', text: 'Shows dots instead of numbers, for when someone is looking.' })), h('i', {}));
     var out = [pageTop('More'),
       card('Plan', null, [
-        mrow('tag', 'Budgets', H.budgets ? H.ok + ' of ' + H.budgets + ' on track in ' + monthName(S.month).split(' ')[0] : 'Set a monthly limit per category', sheetCategories),
+        mrow('cycle', 'Pay cycle', cycleText(), sheetCycle),
+        mrow('tag', 'Budgets', H.budgets ? H.ok + ' of ' + H.budgets + ' on track ' + inP(S.month) : (cycleOn() ? 'Set a limit per category for each pay cycle' : 'Set a monthly limit per category'), sheetCategories),
         mrow('target', 'Goals', goals ? goals + (goals === 1 ? ' goal' : ' goals') + ' in progress' : 'Save towards something', sheetGoals),
         mrow('bulb', 'Insights', H.score == null ? 'Your score appears after a few entries' : 'Health score ' + H.score + ' out of 100', sheetInsights)], true),
       card('Tools', null, [mrow('upload', 'Import a CSV file', 'From your bank or e-wallet', sheetImport)], true),
@@ -695,7 +790,7 @@ body::before { background:
 
   function renderTabbar() {
     var bar = $('tabbar'); bar.replaceChildren();
-    [['home', 'home', 'Month'], ['activity', 'list', 'Activity'], ['add', 'plus', 'Add'], ['wallets', 'card', 'Wallets'], ['more', 'grid', 'More']].forEach(function (t) {
+    [['home', 'home', cycleOn() ? 'Cycle' : 'Month'], ['activity', 'list', 'Activity'], ['add', 'plus', 'Add'], ['wallets', 'card', 'Wallets'], ['more', 'grid', 'More']].forEach(function (t) {
       bar.append(h('button', { type: 'button', class: 'tab' + (t[0] === 'add' ? ' add' : ''), 'aria-current': t[0] === S.tab ? 'page' : null, onclick: function () {
         buzz();
         if (t[0] === 'add') { openSheet(sheetTxn, {}); return; }
@@ -704,6 +799,8 @@ body::before { background:
     });
   }
   function refresh() {
+    if (S.jump) { S.month = keyFor(S.jump); S.jump = null; }
+    S.month = normKey(S.month);
     var keep = document.activeElement && document.activeElement.id === 'q';
     var v = $('view');
     v.replaceChildren.apply(v, S.tab === 'home' ? renderHome() : S.tab === 'activity' ? renderActivity() : S.tab === 'wallets' ? renderWallets() : renderMore());
@@ -797,7 +894,7 @@ body::before { background:
       if (!valid()) return;
       var o = { id: tx ? tx.id : newId(), kind: st.kind, amount: st.amount, cat: st.kind === 'transfer' ? null : st.cat, wallet: st.wallet, to: st.kind === 'transfer' ? st.to : null,
         note: st.note.trim(), date: st.date || today(), createdAt: tx ? (tx.createdAt || Date.now()) : Date.now() };
-      S.month = o.date.slice(0, 7); closeAll();
+      S.jump = o.date; closeAll();
       save('txns', o).then(function () { toast((tx ? 'Saved ' : 'Added ') + fmt(o.amount)); }, fail);
     } });
     function valid() { return st.amount > 0 && D.wallets.has(st.wallet) && (st.kind !== 'transfer' || (D.wallets.has(st.to) && st.to !== st.wallet)); }
@@ -849,7 +946,7 @@ body::before { background:
     }
     btn.addEventListener('click', function () {
       var drafts = parseQuick(st.quick), now = Date.now(); if (!drafts.length) return;
-      S.month = today().slice(0, 7); closeAll();
+      S.jump = today(); closeAll();
       Promise.all(drafts.map(function (d, i) { return save('txns', { id: newId(), kind: d.kind, amount: d.amount, cat: d.cat, wallet: st.wallet, to: null, note: d.note, date: today(), createdAt: now + i }); }))
         .then(function () { toast('Added ' + drafts.length + (drafts.length === 1 ? ' entry' : ' entries')); }, fail);
     });
@@ -916,7 +1013,7 @@ body::before { background:
       field('Name', name),
       h('div', { class: 'f' }, h('div', { class: 'cap', text: 'Icon' }), emojiRow(st.emoji, function (e) { st.emoji = e; drawSheet(); })),
       h('div', { class: 'f' }, h('div', { class: 'cap', text: 'Shade' }), colorRow(st.color, function (i) { st.color = i; drawSheet(); }))];
-    if (kind === 'expense') out.push(h('div', { class: 'f' }, h('div', { class: 'cap', text: 'Monthly budget (leave empty for none)' }), amountInput('cBudget', st.budget, function (n) { st.budget = n; })));
+    if (kind === 'expense') out.push(h('div', { class: 'f' }, h('div', { class: 'cap', text: (cycleOn() ? 'Budget per pay cycle' : 'Monthly budget') + ' (leave empty for none)' }), amountInput('cBudget', st.budget, function (n) { st.budget = n; })));
     out.push(btn);
     if (c) out.push(h('button', { class: 'btn danger', type: 'button', text: 'Delete category', onclick: function () { closeSheet(); remove('categories', c.id).then(function () { toast('Category deleted', 'Undo', function () { save('categories', c).catch(fail); }); }, fail); } }));
     return out;
@@ -965,12 +1062,12 @@ body::before { background:
 
   function sheetInsights(p, st) {
     if (!st.tab) { st.tab = 'summary'; st.compare = true; }
-    var out = [sheetHead('Insights'), seg([['summary', 'Score'], ['month', 'Month'], ['habits', 'Habits']], st.tab, function (v) { st.tab = v; drawSheet(); })];
+    var out = [sheetHead('Insights'), seg([['summary', 'Score'], ['month', cycleOn() ? 'Cycle' : 'Month'], ['habits', 'Habits']], st.tab, function (v) { st.tab = v; drawSheet(); })];
     if (st.tab === 'summary') {
       var H = health(S.month), label, color, msg;
-      if (H.score == null) { label = 'No score'; color = 'var(--muted)'; msg = 'Add a few entries this month and your score appears here.'; }
-      else if (H.score >= 80) { label = 'Strong'; color = 'var(--inc)'; msg = 'You are in great shape this month.'; }
-      else if (H.score >= 60) { label = 'Steady'; color = 'var(--p5)'; msg = 'A solid month, with a little room to improve.'; }
+      if (H.score == null) { label = 'No score'; color = 'var(--muted)'; msg = 'Add a few entries this ' + unit() + ' and your score appears here.'; }
+      else if (H.score >= 80) { label = 'Strong'; color = 'var(--inc)'; msg = 'You are in great shape this ' + unit() + '.'; }
+      else if (H.score >= 60) { label = 'Steady'; color = 'var(--p5)'; msg = 'A solid ' + unit() + ', with a little room to improve.'; }
       else if (H.score >= 40) { label = 'Shaky'; color = 'var(--warn)'; msg = 'Holding together, with clear room to improve.'; }
       else { label = 'Needs care'; color = 'var(--exp)'; msg = 'This month needs some attention.'; }
       var pill = h('span', { class: 'pill', text: label }); pill.style.setProperty('--k', color);
@@ -981,21 +1078,22 @@ body::before { background:
         h('div', { class: 'scoreline' }, h('b', { class: 'num', text: H.score == null ? '–' : String(H.score) }), h('span', { class: 'sub', text: 'out of 100' }), pill),
         meter, h('p', { style: 'margin: 0; font-weight: 600', text: msg })]));
       var inds = [
-        ['Saving rate', H.rate == null ? 'no data' : Math.round(H.rate * 100) + '%', H.rate == null ? 'Add your income for this month to see how much of it you keep.' : H.rate >= 0.2 ? 'You keep a healthy share of your income. 20% or more is the aim.' : 'Aim to keep at least 20% of what you earn.'],
-        ['Cash flow', H.count ? money(H.inc - H.exp) : 'no data', H.count ? (H.inc - H.exp >= 0 ? 'You earned more than you spent.' : 'You spent more than you earned.') : 'Add income and spending for this month.'],
-        ['Budgets on track', H.budgets ? H.ok + ' of ' + H.budgets : 'none set', H.budgets ? 'Categories still within their monthly budget.' : 'Set a budget on a category to keep spending in check.'],
+        ['Saving rate', H.rate == null ? 'no data' : Math.round(H.rate * 100) + '%', H.rate == null ? 'Add your income for this ' + unit() + ' to see how much of it you keep.' : H.rate >= 0.2 ? 'You keep a healthy share of your income. 20% or more is the aim.' : 'Aim to keep at least 20% of what you earn.'],
+        ['Cash flow', H.count ? money(H.inc - H.exp) : 'no data', H.count ? (H.inc - H.exp >= 0 ? 'You earned more than you spent.' : 'You spent more than you earned.') : 'Add income and spending for this ' + unit() + '.'],
+        ['Budgets on track', H.budgets ? H.ok + ' of ' + H.budgets : 'none set', H.budgets ? 'Categories still within their budget.' : 'Set a budget on a category to keep spending in check.'],
         ['Days recorded', H.active + ' of ' + H.elapsed, 'Logging every day keeps the numbers trustworthy.']
       ];
       out.push(card('What is behind it', null, inds.map(function (i) { return h('div', { class: 'ind' }, lead(i[0], i[1]), h('div', { class: 'sub', text: i[2] })); }), true));
     } else if (st.tab === 'month') {
-      var prevYm = shiftMonth(S.month, -1), cur = monthTxns(S.month), prev = monthTxns(prevYm);
-      var isNow = S.month === today().slice(0, 7), elapsed = isNow ? new Date().getDate() : daysIn(S.month);
-      var prevName = monthName(prevYm).split(' ')[0];
-      var tg = h('button', { class: 'toggle', type: 'button', 'aria-pressed': String(st.compare), onclick: function () { buzz(); st.compare = !st.compare; drawSheet(); } },
+      var prevYm = shiftMonth(S.month, -1), cur = monthTxns(S.month), prev = prevYm ? monthTxns(prevYm) : [];
+      var elapsed = elapsedP(S.month);
+      var prevName = !prevYm ? '' : period(S.month).kind === 'cycle' ? 'last cycle' : monthName(prevYm).split(' ')[0];
+      if (!prevYm) st.compare = false;
+      var tg = !prevYm ? null : h('button', { class: 'toggle', type: 'button', 'aria-pressed': String(st.compare), onclick: function () { buzz(); st.compare = !st.compare; drawSheet(); } },
         h('span', {}, h('b', { text: 'Compare with ' + prevName, style: 'font-weight:600; display:block' }), h('span', { class: 'sub', text: 'Shows the change next to each number.' })), h('i', {}));
       function chg(a, b) { if (!st.compare || !b) return null; var p = Math.round((a - b) / b * 100); return h('span', { class: 'chg', text: (p > 0 ? '+' : '') + p + '%' }); }
       var e1 = sum(cur, 'expense'), e0 = sum(prev, 'expense'), i1 = sum(cur, 'income'), i0 = sum(prev, 'income');
-      var pd1 = e1 / elapsed, pd0 = e0 / daysIn(prevYm);
+      var pd1 = e1 / elapsed, pd0 = prevYm ? e0 / daysIn(prevYm) : 0;
       var biggest = cur.reduce(function (m, t) { return t.kind === 'expense' && t.amount > m ? t.amount : m; }, 0);
       out.push(card('Spending per day', monthSwitch(), h('div', { class: 'chart' }, barChart(S.month, st.compare ? pd0 : 0, prevName))));
       out.push(card('The numbers', null, [tg,
@@ -1010,20 +1108,20 @@ body::before { background:
       var line = sk.cur > 1 ? 'You have logged ' + sk.cur + ' days in a row.' : sk.cur === 1 ? 'One day logged. Come back tomorrow to start a streak.' : 'No streak right now. Log something today to start one.';
       out.push(h('div', { class: 'slip' }, h('p', { class: 'sentence', text: line }),
         lead('Best streak', sk.best + (sk.best === 1 ? ' day' : ' days')), lead('Tracking for', sk.since + (sk.since === 1 ? ' day' : ' days'))));
-      var counts = {}, list = monthTxns(S.month); list.forEach(function (t) { counts[t.date] = (counts[t.date] || 0) + 1; });
-      var pm = S.month.split('-'), first = new Date(Number(pm[0]), Number(pm[1]) - 1, 1), blanks = (first.getDay() + 6) % 7, cells = [];
+      var counts = {}, list = monthTxns(S.month), P = period(S.month); list.forEach(function (t) { counts[t.date] = (counts[t.date] || 0) + 1; });
+      var blanks = (parseDay(P.start).getDay() + 6) % 7, cells = [];
       ['M', 'T', 'W', 'T', 'F', 'S', 'S'].forEach(function (d) { cells.push(h('small', { text: d })); });
       for (var b = 0; b < blanks; b++) cells.push(h('div', { class: 'blank' }));
-      for (var d = 1; d <= daysIn(S.month); d++) { var key = S.month + '-' + pad(d), n = counts[key] || 0; cells.push(h('div', { class: (n >= 5 ? 'l3' : n >= 3 ? 'l2' : n >= 1 ? 'l1' : '') + (key === today() ? ' today' : ''), text: String(d), title: n + ' entries' })); }
+      for (var d = 0; d < daysIn(S.month); d++) { var key = addDays(P.start, d), n = counts[key] || 0; cells.push(h('div', { class: (n >= 5 ? 'l3' : n >= 3 ? 'l2' : n >= 1 ? 'l1' : '') + (key === today() ? ' today' : ''), text: String(Number(key.slice(8))), title: shortDate(key) + ': ' + n + ' entries' })); }
       out.push(card('Days you logged', monthSwitch(), [h('div', { class: 'cal' }, cells),
         h('p', { class: 'sub', style: 'margin: 14px 0 0', text: Object.keys(counts).length + ' active days, ' + list.length + ' entries. A fuller stamp means more entries that day.' })]));
     }
     return out;
   }
   sheetInsights.live = true;
-  function barChart(ym, prevAvg, prevName) {
-    var n = daysIn(ym), per = new Array(n + 1).fill(0), isNow = ym === today().slice(0, 7), td = new Date().getDate();
-    monthTxns(ym).forEach(function (t) { if (t.kind === 'expense') per[Number(t.date.slice(8, 10))] += t.amount; });
+  function barChart(key, prevAvg, prevName) {
+    var P = period(key), n = daysIn(key), per = new Array(n + 1).fill(0), isNow = isNowP(key), td = dayDiff(P.start, today()) + 1;
+    monthTxns(key).forEach(function (t) { if (t.kind === 'expense') { var i = dayDiff(P.start, t.date) + 1; if (i >= 1 && i <= n) per[i] += t.amount; } });
     var max = Math.max(1, prevAvg || 0); for (var d = 1; d <= n; d++) if (per[d] > max) max = per[d];
     var mag = Math.pow(10, Math.floor(Math.log10(max))), top = Math.ceil(max / mag) * mag; if (max <= 1) top = 100000;
     var L = 38, R = 316, T = 10, B = 112, step = (R - L) / n, bw = Math.max(2, step - 2.5);
@@ -1035,9 +1133,14 @@ body::before { background:
       var hgt = Math.max(2, B - y(per[d]));
       m += '<rect x="' + (L + (d - 1) * step + 1.25).toFixed(1) + '" y="' + (B - hgt).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + hgt.toFixed(1) + '" fill="' + (isNow && d === td ? 'var(--accent)' : 'color-mix(in srgb, var(--accent) 45%, white)') + '"/>';
     }
-    if (prevAvg > 0) m += '<line x1="' + L + '" x2="' + R + '" y1="' + y(prevAvg).toFixed(1) + '" y2="' + y(prevAvg).toFixed(1) + '" stroke="var(--exp)" stroke-width="1.5" stroke-dasharray="5 4" fill="none"/><text x="' + R + '" y="' + (y(prevAvg) - 4).toFixed(1) + '" text-anchor="end" style="fill: var(--exp)">' + prevName + ' daily average</text>';
-    [1, 10, 20, n].forEach(function (dd) { m += '<text x="' + (L + (dd - 0.5) * step).toFixed(1) + '" y="126" text-anchor="middle">' + dd + '</text>'; });
-    var s = svg(m, '0 0 320 130'); s.setAttribute('role', 'img'); s.setAttribute('aria-label', 'Spending for each day of the month');
+    if (prevAvg > 0) m += '<line x1="' + L + '" x2="' + R + '" y1="' + y(prevAvg).toFixed(1) + '" y2="' + y(prevAvg).toFixed(1) + '" stroke="var(--exp)" stroke-width="1.5" stroke-dasharray="5 4" fill="none"/><text x="' + R + '" y="' + (y(prevAvg) - 4).toFixed(1) + '" text-anchor="end" style="fill: var(--exp)">' + (prevName === 'last cycle' ? 'Last cycle' : prevName) + ' daily average</text>';
+    var ticks = P.kind === 'month' ? [1, 10, 20, n] : [1, Math.round(n / 3), Math.round(2 * n / 3), n];
+    ticks.forEach(function (dd, k) {
+      var label = P.kind === 'month' ? String(dd) : shortDate(addDays(P.start, dd - 1)), anchor = P.kind === 'month' ? 'middle' : (k === 0 ? 'start' : k === 3 ? 'end' : 'middle');
+      var x = anchor === 'start' ? L : anchor === 'end' ? R : L + (dd - 0.5) * step;
+      m += '<text x="' + x.toFixed(1) + '" y="126" text-anchor="' + anchor + '">' + label + '</text>';
+    });
+    var s = svg(m, '0 0 320 130'); s.setAttribute('role', 'img'); s.setAttribute('aria-label', 'Spending for each day of the ' + unit());
     return s;
   }
 
@@ -1098,10 +1201,56 @@ body::before { background:
         var now = Date.now();
         try {
           for (var i = 0; i < rows.length; i += 10) await Promise.all(rows.slice(i, i + 10).map(function (r, j) { return save('txns', { id: newId(), kind: r.kind, amount: r.amount, cat: null, wallet: st.wallet, to: null, note: r.note, date: r.date, createdAt: now + i + j }); }));
-          S.month = rows[0].date.slice(0, 7); closeAll(); toast('Imported ' + rows.length + ' entries');
+          S.jump = rows[0].date; closeAll(); toast('Imported ' + rows.length + ' entries');
         } catch (err) { fail(); drawSheet(); }
       } }));
     }
+    return out;
+  }
+
+  // ---------- pay cycle settings ----------
+  function cycleText() {
+    var c = S.cycle;
+    if (c.mode === 'month') return 'Off · tracking by calendar month';
+    if (c.mode === 'fixed') return 'Payday on the ' + ordinal(c.day) + (c.weekend ? ', Friday if it is a weekend' : '');
+    var cat = D.categories.get(c.cat); return 'Starts each time you record ' + (cat ? cat.name : 'your salary');
+  }
+  function sheetCycle(p, st) {
+    if (!st.init) Object.assign(st, { init: true, last: S.cycle.mode === 'salary' ? 'salary' : 'fixed' }, S.cycle);
+    var incomeCats = cats('income');
+    if (!D.categories.has(st.cat) && incomeCats.length) st.cat = incomeCats[0].id;
+    var on = st.mode !== 'month';
+    var out = [sheetHead('Pay cycle'),
+      h('p', { class: 'tip', text: 'Track your money from one payday to the next instead of by calendar month. Home, Activity, budgets and insights all follow your cycle.' }),
+      seg([['month', 'Calendar month'], ['cycle', 'Pay cycle']], on ? 'cycle' : 'month', function (v) { st.mode = v === 'month' ? 'month' : st.last; drawSheet(); })];
+    if (on) {
+      out.push(h('div', { class: 'f' }, h('div', { class: 'cap', text: 'A new cycle starts' }),
+        seg([['fixed', 'On a set date'], ['salary', 'When salary arrives']], st.mode, function (v) { st.mode = v; st.last = v; drawSheet(); })));
+      if (st.mode === 'fixed') {
+        var opts = [];
+        for (var d = 1; d <= 31; d++) { var o = h('option', { value: String(d), text: 'The ' + ordinal(d) + (d >= 29 ? ' (or the last day)' : '') }); if (d === st.day) o.selected = true; opts.push(o); }
+        out.push(field('Payday each month', h('select', { id: 'cyDay', class: 'inp', onchange: function (e) { st.day = Number(e.target.value); drawSheet(); } }, opts)));
+        out.push(h('button', { class: 'toggle', type: 'button', style: 'padding: 4px 0', 'aria-pressed': String(st.weekend), onclick: function () { buzz(); st.weekend = !st.weekend; drawSheet(); } },
+          h('span', {}, h('b', { text: 'Paid early on weekends', style: 'font-weight:600; display:block' }), h('span', { class: 'sub', text: 'If payday is a Saturday or Sunday, the cycle starts on the Friday before.' })), h('i', {})));
+      } else {
+        out.push(h('div', { class: 'f' }, h('div', { class: 'cap', text: 'Income that marks payday' }),
+          incomeCats.length ? h('div', { class: 'chips' }, incomeCats.map(function (c) { return chip(c.emoji, c.name, c.color, st.cat === c.id, function () { st.cat = c.id; drawSheet(); }); }))
+            : h('p', { class: 'tip', text: 'Add an income category first, from Budgets.' })),
+          h('p', { class: 'tip', text: 'A new cycle starts on each day you record income in this category. Payments within 10 days of each other count as one payday, so a split salary still makes one cycle.' }));
+      }
+    }
+    var keep = S.cycle, preview;
+    S.cycle = { mode: st.mode, day: st.day, weekend: st.weekend, cat: st.cat };
+    var pv = period(normKey(keyFor(today())));
+    if (st.mode === 'month') preview = 'This month: ' + monthName(pv.key, true);
+    else if (pv.kind === 'month') preview = 'No salary recorded yet. Your first cycle starts on the day you add one.';
+    else preview = 'Current cycle: ' + monthName(pv.key) + (pv.open ? ', until your next salary arrives' : ' (' + plural(dayDiff(pv.start, pv.end) + 1, 'day') + ')');
+    S.cycle = keep;
+    out.push(h('div', { class: 'slip' }, h('div', { class: 'kicker', text: 'Preview' }), h('p', { style: 'margin: 4px 0 0; font-weight: 600', text: preview })));
+    out.push(h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: function () {
+      setCycle({ mode: st.mode, day: st.day, weekend: st.weekend, cat: st.cat }); closeSheet();
+      toast(st.mode === 'month' ? 'Tracking by calendar month' : 'Pay cycle saved');
+    } }));
     return out;
   }
 
@@ -1114,7 +1263,7 @@ body::before { background:
         h('button', { class: 'btn soft', type: 'button', text: 'Restore', onclick: restore }))]);
   }
   async function backup() {
-    var o = { app: 'saku', version: 1, exported: new Date().toISOString(), hide: S.hide };
+    var o = { app: 'saku', version: 1, exported: new Date().toISOString(), hide: S.hide, cycle: S.cycle };
     COLLS.forEach(function (c) { o[c] = Array.from(D[c].values()); });
     var name = 'saku-backup-' + today() + '.json', text = JSON.stringify(o, null, 1);
     try {
@@ -1145,7 +1294,7 @@ body::before { background:
       h('p', { class: 'err', text: 'Restoring replaces everything currently in Saku on this phone.' }),
       h('button', { class: 'btn primary', type: 'button', text: 'Replace with this backup', onclick: function () {
         COLLS.forEach(function (c) { var m = new Map(); (o[c] || []).forEach(function (x) { if (x && x.id) m.set(x.id, x); }); D[c] = m; });
-        S.hide = !!o.hide; lsSave(); closeAll(); refresh(); toast('Backup restored');
+        S.hide = !!o.hide; if (o.cycle) S.cycle = readCycle(o.cycle); S.month = keyFor(today()); lsSave(); closeAll(); refresh(); toast('Backup restored');
       } }),
       h('button', { class: 'btn soft', type: 'button', text: 'Cancel', onclick: closeSheet })];
   }
